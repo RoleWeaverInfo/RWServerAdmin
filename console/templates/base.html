@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{{ world }}{% endblock %} · RWServerAdmin</title>
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/style.css">
+{% block scripts %}{% endblock %}
+</head>
+<body class="{% block body %}inside{% endblock %}">
+<header><div class="wrap bar">
+<a href="/" class="brand"><img alt="" width="38" height="38" src="/assets/mark.svg">RW<span>ServerAdmin</span></a>
+{% if user.is_authenticated %}
+<nav aria-label="Dashboard">
+<a href="/#overview" data-tab="overview">Overview</a>
+<a href="/#players" data-tab="players">Players</a>
+<a href="/#roleweaver" data-tab="roleweaver">Role Weaver</a>
+<a href="/#activity" data-tab="activity">Activity</a>
+</nav>
+<div class="me"><a href="/account/" title="Account & security"><b>{{ user.username|first|upper }}</b><span>{{ user.username }}</span></a>
+<form action="/logout/" method="post">{% csrf_token %}<button class="exit" title="Sign out" aria-label="Sign out"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></svg></button></form></div>
+{% else %}<div class="private">Private administrator access</div>{% endif %}
+</div></header>
+{% block content %}{% endblock %}
+</body></html>

@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Account{% endblock %}
+{% block content %}
+<main class="wrap account">
+<a href="/">← Dashboard</a>
+<h1>Account &amp; security</h1>
+<div class="pair">
+<section class="panel">
+<h2>Authenticator app</h2>
+{% if enabled %}<p>Two-step verification is enabled for {{ user.username }}. Use a fresh code on each sign-in.</p>
+{% else %}
+<p>To add a second step at sign-in, enter this setup key in your authenticator app as a time-based key. Keep it private.</p>
+<code>{{ seed }}</code>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<form method="post">{% csrf_token %}
+<label>Current password<input type="password" name="password" autocomplete="current-password" required></label>
+<label>Six-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+<button class="primary">Enable two-step verification</button>
+</form>{% endif %}
+</section><section class="panel"><h2>Recent account activity</h2>
+{% for event in logins %}<div class="line"><span>{{ event.action }}</span><small>{{ event.when|date:"M j, H:i" }} UTC</small></div>{% endfor %}
+</section>
+</div></main>
+{% endblock %}

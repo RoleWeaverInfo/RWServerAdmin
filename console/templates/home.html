@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block scripts %}<script defer src="/assets/console.js"></script>{% endblock %}
+{% block content %}
+<div class="hero"><div class="wrap">
+<div class="eyebrow">Neverwinter Nights &nbsp; / &nbsp; Persistent world</div>
+<div class="heading"><h1>{{ world }}</h1><span class="badge" id="status">Checking</span></div>
+<div id="uptime">Connecting to server monitor…</div>
+</div></div>
+<main class="wrap dashboard">
+<div class="toolbar"><h2 id="title">Server overview</h2><div class="refresh">
+<span id="sample" role="status"></span>
+<button class="icon" aria-label="Refresh now" title="Refresh now" id="refresh"><svg width="17" height="17" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6M3 20v-6h6M5 8a8 8 0 0 1 15 2M4 14a8 8 0 0 0 15 2"/></svg></button>
+<div class="seg" id="ranges" aria-label="Time range"><button>1h</button><button>6h</button><button>24h</button><button>7d</button></div>
+</div></div>
+<div class="alert" id="notice" role="status" hidden></div>
+<noscript>Enable JavaScript to see the live dashboard.</noscript>
+<div id="content" hidden>
+<section id="cards" aria-label="Monitoring metrics"></section>
+<div class="split" id="mainrow">
+<section class="panel trend">
+<div class="sectionhead"><h3 id="metric">Players online</h3><div class="hint" id="stats"></div></div>
+<div id="chart" tabindex="0" role="group" aria-label="History. Use arrow keys to inspect points."></div>
+</section>
+<section class="panel" id="services"></section>
+</div>
+<div id="more"></div>
+<section class="panel list" id="listing">
+<div class="sectionhead"><h3 id="listtitle"></h3>
+<div class="filters"><input id="search" type="search" placeholder="Find a player" aria-label="Search characters or accounts">
+<select aria-label="Filter activity" id="kind"><option value="">All events</option><option value="joined">Joined</option><option value="left">Left</option></select>
+<a id="viewall" href="/#activity">View all activity →</a></div></div>
+<div id="table"></div>
+</section>
+</div>
+<footer>RWServerAdmin <span>Read-only monitoring &nbsp; · &nbsp; Times shown in your local time zone</span></footer>
+</main>
+{% endblock %}
