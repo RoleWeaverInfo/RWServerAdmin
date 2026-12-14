@@ -1,7 +1,6 @@
 """Private, single-world Linux installation. No changes to the game stack."""
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -50,7 +49,11 @@ def dependencies():
         matches = [
             f
             for f in wheels
-            if f.name.lower() == f"{name.lower()}-{version}-py3-none-any.whl"
+            if f.name.lower()
+            in {
+                f"{name.lower()}-{version}-{tag}-none-any.whl"
+                for tag in ("py3", "py2.py3")
+            }
         ]
         if (
             len(matches) != 1
@@ -62,6 +65,8 @@ def dependencies():
 
 
 def start_collector():
+    import fcntl
+
     config = json.loads((BASE / "world.json").read_text())
     root = Path(config["root"])
     project = config["project"]

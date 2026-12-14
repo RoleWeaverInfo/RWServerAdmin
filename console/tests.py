@@ -225,3 +225,27 @@ class AccountTests(TestCase):
         for _ in range(10):
             self.client.post("/login/", self.login)
         self.assertEqual(self.client.post("/login/", self.login).status_code, 429)
+
+
+class InstallerTests(TestCase):
+    def test_universal_wheels_and_digest(self):
+        import deploy
+        import zipfile
+
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            wheels = base / "wheels"
+            wheels.mkdir()
+            wheel = wheels / "example-1.0-py2.py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("example.py", "# fixture")
+            digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+            (base / "requirements.txt").write_text(
+                "example==1.0 --hash=sha256:" + digest
+            )
+            with patch.object(deploy, "APP", base), patch.object(deploy, "BASE", base):
+                deploy.dependencies()
+                self.assertTrue((base / "deps" / "example.py").is_file())
+                wheel.write_bytes(b"changed")
+                with self.assertRaises(ValueError):
+                    deploy.dependencies()
