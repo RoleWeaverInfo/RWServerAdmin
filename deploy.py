@@ -230,6 +230,10 @@ def main():
         install(args.root.resolve(strict=True), args.project, args.world)
     else:
         start_collector()
+        if (BASE / "rw-admin.sha256").is_file():
+            import control_start
+
+            control_start.start()
 
 
 if __name__ == "__main__":

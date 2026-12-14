@@ -1,6 +1,6 @@
 # RWServerAdmin
 
-A private, read-only dashboard for a Neverwinter Nights: Enhanced Edition persistent world running with the Role Weaver Server Addon. The first deployment targets The Frozen North. Each installation monitors one Docker Compose project.
+A private monitoring and administration dashboard for a Neverwinter Nights: Enhanced Edition persistent world running with the Role Weaver Server Addon. The first deployment targets The Frozen North. Each installation monitors one Docker Compose project.
 
 ## Using the dashboard
 
@@ -8,11 +8,40 @@ A private, read-only dashboard for a Neverwinter Nights: Enhanced Edition persis
 - **Players** lists observed characters, accounts, roles, join times and session lengths. Search by character or account.
 - **Role Weaver** shows the game bridge, workers, translation queue, NWNX plugins and provider activity. The time metric is the provider's reported mean request duration over the last hour.
 - **Activity** shows the latest 250 join and departure events in the selected window. Filter by name or event type. The counts include every retained event in that range.
-- **Account** opens from your name in the header. Review your own recent sign-ins or add a time-based authenticator.
+- **Controls** lets server operators manage the game, Role Weaver and private backups. Each action requires confirmation and your own RWServerAdmin password.
+- **Account** opens from your name in the header. Review recent sign-ins, change your own password or add a time-based authenticator.
 
 The collector runs every 15 seconds. The browser refreshes while visible. Graphs cover one hour, six hours, one day or seven days. Longer ranges use peak player counts and mean measurements per interval. New installations start with empty graphs. The dashboard flags samples older than a minute.
 
-Stage one provides monitoring. Game controls, configuration changes, moderation, IP tracking and backups are outside this version.
+## Managing a world
+
+Open **Controls** to see the observed player count, service states and current game settings. The host owner grants control access separately. Accounts without this permission keep their monitoring access.
+
+1. Choose **Start**, **Stop** or **Restart** beside the game, the add-on or **All services**. Starting either application also starts Redis if needed. Stopping one leaves Redis running. The administrator dashboard stays available when the world stops.
+2. For game changes, edit the server name, listing, slots, minimum and maximum levels, [difficulty and PvP](https://nwn.wiki/pages/viewpage.action?navigatingVersions=true&pageId=153452616), autosave interval or pause policy. **Review game settings** shows the differences. Save related changes together. A running game restarts once and disconnects players. A stopped game reads the changes on its next start. Requesting a public NWN listing leaves both dashboards private.
+3. Under **Passwords**, select players, Dungeon Masters, the Role Weaver Addon dashboard or all three. Enter each new password twice. Game password changes affect the game like other settings. Changing the add-on password ends previous add-on dashboard logins. To change your own RWServerAdmin login, use **Account → Change my RWServerAdmin password**.
+4. **Private backup** temporarily stops the attached game services, creates an archive on the host under the world's `backups/` directory, restores previously running services and verifies the archive. It contains private configuration and player data. Keep it private.
+5. Before any interruption, ask players to save and leave. A roster based on logs can be incomplete. Check the target and impact in the review window, tick the acknowledgement and enter your personal RWServerAdmin password. Follow progress in **Recent operations**. If the connection drops, check the outcome there before retrying.
+
+Only one operation runs at a time. Close any open terminal `rw-admin` menu first. The controller checks the selected deployment and the settings again before applying a change. The installed owner console handles configuration backups and recovery. Confirm service health if a change fails.
+
+### Enable the optional controller
+
+The private installation works in monitoring mode by default. Controls require the compatible Python `rw-admin` owner console on the host. This repository does not contain the deployment-specific console. Its reviewed version must support the service, validation, lock, settings and backup routines in `control_agent.py`. Check the owner, script contents, target world, project and SHA-256 digest independently before enabling it.
+
+On the server, from the installation directory, replace the placeholders with the approved digest and administrator username.
+
+```sh
+cd "$HOME/RWServerAdmin"
+umask 077
+printf '%s\n' APPROVED_SHA256 > rw-admin.sha256
+python3 -B app/deploy.py monitor
+docker exec rwserveradmin-web python3 -B manage.py operator USERNAME
+```
+
+Repeat the last command with `--remove` to return an account to monitoring only. Normal invitations grant monitoring access. The helper runs separately as the world owner, accepts a fixed set of operations through an owner-only local socket and keeps the last 100 operation records in `control-history.json`. The page displays the latest 15. Records contain the initiating account, action, field names, time and result. Password values are omitted. Protect host access, the controller socket, application source, backups and account data.
+
+Run `python3 -B app/deploy.py monitor` after reboot to start the collector and any enabled controller. The local tunnel launcher for the test installation does this automatically. A changed owner console requires review and a new approved digest before restarting its controller. Check `control.log` if control access is unavailable. The controller is separate from the SSH terminal menu.
 
 ## First installation
 
@@ -69,7 +98,7 @@ Only one collector can hold the metrics directory lock. To switch to supervision
 
 ## Data and boundaries
 
-The host collector checks Docker status, reads the host's CPU, RAM and filesystem statistics and asks the add-on for selected health fields. It never sends game commands. The dashboard uses the installed add-on image as a Python runtime in an independent container with a separate Docker network, read-only application and metrics mounts and its own writable account directory. It has no Docker socket or world directory mounted.
+The read-only host collector checks Docker status, reads the host's CPU, RAM and filesystem statistics and asks the add-on for selected health fields. It never sends game commands. The dashboard uses the installed add-on image as a Python runtime in an independent container with a separate Docker network, read-only application and metrics mounts and its own writable account directory. It has no Docker socket or world directory mounted.
 
 Player presence is reconstructed from standard join and departure messages in the current server run. It can differ from the game's roster if logs are rotated, incomplete or localized. Initial reads cover up to 30,000 log lines. When a gap is detected, the roster is marked partial and the count is withheld until the server confirms an empty world or a fresh game starts. Player events can predate the first monitoring sample. Missing history cannot be reconstructed from CPU or heartbeat values.
 

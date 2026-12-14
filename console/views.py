@@ -40,7 +40,14 @@ def page(request, name, **kwargs):
 
 @require_GET
 def asset(request, name):
-    if name not in {"style.css", "console.js", "range.svg", "mark.svg"}:
+    if name not in {
+        "style.css",
+        "console.js",
+        "controls.js",
+        "controls.css",
+        "range.svg",
+        "mark.svg",
+    }:
         raise Http404()
     return FileResponse(
         (settings.BASE_DIR / "assets" / name).open("rb"),

@@ -1,8 +1,12 @@
 from django.urls import path
-from . import views
+from . import views, controls
 
 urlpatterns = [
     path("", views.home),
+    path("controls/", controls.controls),
+    path("api/controls/", controls.status),
+    path("api/controls/change/", controls.change),
+    path("account/password/", controls.password),
     path("login/", views.signin),
     path("setup/", views.setup),
     path("account/", views.account),
