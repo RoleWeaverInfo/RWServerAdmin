@@ -2,6 +2,7 @@
 
 import hashlib
 import moderation
+import recovery
 import json
 import os
 from pathlib import Path
@@ -242,7 +243,9 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             msg = receive(self.rfile, LIMIT)
             controller = self.server.controller
-            if msg in ({"action": "players"}, {"action": "bans"}):
+            if isinstance(msg, dict) and msg.get("action") == "recovery":
+                result = controller.recovery.handle(msg)
+            elif msg in ({"action": "players"}, {"action": "bans"}):
                 result = controller.player_status(msg["action"] == "bans")
             else:
                 result = (
@@ -282,6 +285,7 @@ def main():
             path.unlink()
         with LocalServer(str(path), Handler) as server:
             server.controller = ctrl
+            recovery.start(ctrl, base)
             path.chmod(0o600)
             server.serve_forever()
 

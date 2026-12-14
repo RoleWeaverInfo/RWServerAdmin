@@ -58,6 +58,8 @@ def asset(request, name):
         "console.js",
         "controls.js",
         "controls.css",
+        "recovery.css",
+        "recovery.js",
         "manage.css",
         "manage.js",
         "range.svg",

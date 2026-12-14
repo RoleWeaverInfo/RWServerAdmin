@@ -17,7 +17,8 @@
 <a href="/players/" {% if request.path == '/players/' %}aria-current="page"{% endif %}>Players</a>
 <a href="/#roleweaver" data-tab="roleweaver">Role Weaver</a>
 <a href="/#activity" data-tab="activity">Activity</a>
-{% if can_operate %}<a href="/controls/" {% if request.path == '/controls/' %}aria-current="page"{% endif %}>Controls</a>{% endif %}
+{% if can_operate %}<a href="/controls/" {% if request.path == '/controls/' %}aria-current="page"{% endif %}>Controls</a>
+<a href="/recovery/" {% if request.path == '/recovery/' %}aria-current="page"{% endif %}>Startup &amp; Recovery</a>{% endif %}
 {% if can_admin %}<a href="/users/" {% if request.path == '/users/' %}aria-current="page"{% endif %}>Users</a>{% endif %}
 </nav>
 <div class="me"><a href="/account/" title="Account & security"><b>{{ user.username|first|upper }}</b><span>{{ user.username }}</span></a>

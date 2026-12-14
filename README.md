@@ -10,6 +10,7 @@ A private monitoring and administration dashboard for a Neverwinter Nights: Enha
 - **Role Weaver** shows the game bridge, workers, translation queue, NWNX plugins and provider activity. The time metric is the provider's reported mean request duration over the last hour.
 - **Activity** shows the latest 250 join and departure events in the selected window. Filter by name or event type. The counts include every retained event in that range.
 - **Controls** lets server operators manage the game, Role Weaver and private backups. Each action requires confirmation and your own RWServerAdmin password.
+- **Startup & Recovery** lets operators configure boot and crash policies, plan maintenance with in-game warnings and review recovery history.
 - **Account** opens from your name in the header. Review recent sign-ins, change your own password or add a time-based authenticator.
 
 The collector runs every 15 seconds. The browser refreshes while visible. Graphs cover one hour, six hours, one day or seven days. Longer ranges use peak player counts and mean measurements per interval. New installations start with empty graphs. The dashboard flags samples older than a minute.
@@ -66,7 +67,45 @@ docker exec rwserveradmin-web python3 -B manage.py operator USERNAME
 
 Repeat the last command with `--remove` to return an account to monitoring only. Normal invitations grant monitoring access. The helper runs separately as the world owner, accepts a fixed set of operations through an owner-only local socket and keeps the last 100 operation records in `control-history.json`. The page displays the latest 15. Records contain the initiating account, action, field names, time and result. Password values are omitted. Protect host access, the controller socket, application source, backups and account data.
 
-Run `python3 -B app/deploy.py monitor` after reboot to start the collector and any enabled controller. The local tunnel launcher for the test installation does this automatically. A changed owner console requires review and a new approved digest before restarting its controller. Check `control.log` if control access is unavailable. The controller is separate from the SSH terminal menu.
+Without the optional watchdog, run `python3 -B app/deploy.py monitor` after reboot to start the collector and any enabled controller. The local tunnel launcher for the test installation does this automatically. A changed owner console requires review and a new approved digest before restarting its controller. Check `control.log` if control access is unavailable. The controller is separate from the SSH terminal menu.
+
+## Startup & Recovery
+
+Operators and administrators can review each service's live Docker policy, restart count, host monitor, next restart and recent recovery events. Review changes and enter your own password. Settings take effect on the next controller check. A new installation leaves existing policies untouched, with no schedule or alerts.
+
+### Start monitoring after a reboot
+
+After enabling the controller, run these commands from the directory containing `app` as the same Linux account that runs the world. This requires a running cron service and permission to edit that account's crontab.
+
+```sh
+python3 -B app/watchdog.py enable
+crontab -l
+```
+
+The watchdog backs up the previous user crontab privately, runs at boot and checks every minute. It starts missing collector and controller processes using their normal locks. An early check may run before Docker is ready. Check **Host monitor** again after two minutes. To remove just the managed jobs, run `python3 -B app/watchdog.py disable`. This leaves running processes and saved rules intact. Without user cron, start the helpers manually with `python3 -B app/deploy.py monitor`.
+
+Docker must be running. The web container uses `unless-stopped`. If someone deliberately stopped the dashboard, the host operator can run `docker start rwserveradmin-web`. With the web and controller online, use **Controls** to start a stopped game or addon. A host power failure or stopped Docker daemon requires the server owner.
+
+### Choose a service rule
+
+| Rule | What happens |
+| --- | --- |
+| Existing Docker policy | Leaves Docker alone. Returning to this option restores the policy recorded before the first override. |
+| Resume unless stopped | Restarts on exit and resumes at Docker startup unless deliberately stopped. |
+| Always restart | Restarts on exit and comes back at Docker startup even after a manual stop. |
+| Retry crashes only | Retries nonzero exits up to the selected limit, between 1 and 10. |
+| Start at boot + retry crashes | Same retry limit. The controller also starts the service once per new Linux boot, even if previously stopped. This needs the host monitor. |
+| Manual start only | No automatic starts or retries. |
+
+Docker handles [crash retries](https://docs.docker.com/engine/containers/start-containers-automatically/). RWServerAdmin [updates the policy](https://docs.docker.com/reference/cli/docker/container/update/) on the selected container and reapplies managed policies after recreation. No Compose file is edited. A game or addon start can also start Redis. Check dependencies before choosing different startup modes. Unhealthy containers generate alerts without forcing a restart.
+
+### Schedule maintenance
+
+Choose daily or weekly, set a time and IANA zone such as `America/Edmonton`, and select the game, addon or both. The next restart uses the selected zone. History uses your browser time. Skip the next occurrence or restore it before the deadline. A skipped daylight-saving time is omitted and a repeated time runs once.
+
+Scheduled restarts only affect running targets. An active game receives [server console announcements](https://nwn.wiki/pages/viewpage.action?pageId=53672645) at roughly 15, 10, 5 and 1 minute, then 30 and 10 seconds before maintenance. The controller cancels if a write fails, a target changes during the final countdown or too little warning was possible. This checks console writes, not individual player receipt. An open terminal `rw-admin` menu or another operation can prevent a restart. Check history and **Controls** after a missed window or incomplete restart.
+
+Only administrators can add or remove a Discord webhook. Alerts cover detected failures, Docker retries and scheduled restart results, limited to one per minute. The host keeps the webhook in the private `recovery.json` alongside the last 100 events. Never share this file or crontab backups. Alerts cannot report a complete host or controller outage. Use external monitoring if needed.
 
 ## First installation
 
@@ -98,6 +137,10 @@ Keep the session open. Visit [account setup](http://127.0.0.1:18763/setup/) in y
 
 The installer publishes the dashboard on the server's loopback interface only. HTTP on loopback is intended for a private SSH tunnel. Keep it off the public web. Do not forward the port through a router or proxy it from a public site.
 
+### HTTPS planning
+
+The private installation accepts localhost traffic. Keep the SSH tunnel until a dedicated HTTPS hostname is ready. For Apache, ask the site owner to confirm a trusted [TLS certificate and virtual host](https://httpd.apache.org/docs/2.4/ssl/ssl_howto.html), external HTTPS routing and permission to configure a [reverse proxy](https://httpd.apache.org/docs/2.4/howto/reverse_proxy.html) to `127.0.0.1:18763`. Keep the backend on loopback. A separate deployment change must set the exact allowed host, trusted proxy handling, secure cookies and cross-site request checks, then verify login and authenticated actions over HTTPS. Follow the [Django deployment checklist](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/). Do not enter dashboard credentials over an unencrypted public HTTP connection.
+
 ## Operations
 
 Run these from the server under the same Docker account.
@@ -113,7 +156,7 @@ docker exec rwserveradmin-web python3 -B manage.py revoke USERNAME
 
 Use the command for the task you need. `monitor` starts a detached collector if one is not running. `revoke` disables that administrator, invalidates their sessions and removes password access. If an authenticator is lost, revoke the old account and invite a new one. The operator can stop and start the dashboard with `docker stop rwserveradmin-web` and `docker start rwserveradmin-web`. This leaves the collector and game alone.
 
-The web container uses Docker's `unless-stopped` restart policy. The host collector runs separately. After a host reboot, or if the host stops user processes on logout, run `monitor` again. The installer leaves host startup policy unchanged. For continuous collection the host owner can supervise the collector with an existing service manager using the following foreground command and the correct account and paths.
+The web container uses Docker's `unless-stopped` restart policy. The host collector runs separately. If the watchdog is disabled, run `monitor` again after a host reboot or when the host stops user processes on logout. The installer leaves host startup policy unchanged. For continuous collection the host owner can supervise the collector with an existing service manager using the following foreground command and the correct account and paths.
 
 ```sh
 python3 -B "$HOME/RWServerAdmin/app/collector.py" --root /path/to/world --project exampleworld --metrics "$HOME/RWServerAdmin/metrics"
