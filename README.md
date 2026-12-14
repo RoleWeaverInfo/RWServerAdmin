@@ -5,13 +5,38 @@ A private monitoring and administration dashboard for a Neverwinter Nights: Enha
 ## Using the dashboard
 
 - **Overview** shows game uptime, restarts, player count, CPU, memory, disk space, game heartbeat and the status of NWN, Role Weaver and Redis. Select a metric for its graph. Use the arrow keys or point at the graph to inspect a sample.
-- **Players** lists observed characters, accounts, roles, join times and session lengths. Search by character or account.
+- **Players** lists current characters, account names and seven days of logins and departures. Search by character or account. Moderation controls and IP addresses depend on your role.
+- **Users** lets administrators invite, disable or re-enable dashboard users, change access levels and review access changes.
 - **Role Weaver** shows the game bridge, workers, translation queue, NWNX plugins and provider activity. The time metric is the provider's reported mean request duration over the last hour.
 - **Activity** shows the latest 250 join and departure events in the selected window. Filter by name or event type. The counts include every retained event in that range.
 - **Controls** lets server operators manage the game, Role Weaver and private backups. Each action requires confirmation and your own RWServerAdmin password.
 - **Account** opens from your name in the header. Review recent sign-ins, change your own password or add a time-based authenticator.
 
 The collector runs every 15 seconds. The browser refreshes while visible. Graphs cover one hour, six hours, one day or seven days. Longer ranges use peak player counts and mean measurements per interval. New installations start with empty graphs. The dashboard flags samples older than a minute.
+
+## Users and access
+
+| Role | Monitoring | Kick, ban, unban | Services and settings | Login IPs and user management |
+| --- | --- | --- | --- | --- |
+| Viewer | Yes | — | — | — |
+| Moderator | Yes | Yes | — | — |
+| Operator | Yes | — | Yes | — |
+| Administrator | Yes | Yes | Yes | Yes |
+
+The host owner can set the first account's role with `docker exec rwserveradmin-web python3 -B manage.py setrole USERNAME Administrator`. Use the exact dashboard username. This ends that user's existing sessions. Sign back in. CLI invitations initially grant Viewer access.
+
+Choose **Users → Invite user**, enter the intended username, select a role and confirm with your own password. Privately share the username and one-time code. The recipient needs their own private tunnel and must open `/setup/` within 20 minutes to set a password. Revoke unused codes from **Users**. Changing a role or disabling an account signs that person out and cancels their outstanding invitations. You cannot disable or demote yourself from this page. These roles are independent of player and DM access.
+
+## Player moderation
+
+Open **Players** and search **Online** or **Login history**. An administrator can use **Reveal** to inspect an IP when the server's connection and join records can be matched. Missing or ambiguous records are shown as unavailable. Times on this page use UTC.
+
+- **Kick** disconnects the selected current login. The controller checks for a stale session, verifies the account against a fresh server status table and sends the numeric client ID.
+- **Ban** blocks future connections under that exact account name. Kick separately to end an active session. A ban does not block other accounts using a shared IP.
+- **Account bans → Unban** removes an exact name from the running world's ban list. Existing IP, key and wildcard restrictions remain under the owner's control.
+- **Moderation log** shows the responsible dashboard user, time, account and outcome. If an operation cannot be verified, check the live roster or ban list before retrying.
+
+These operations require the owner controller, the attached NWServer running with piped console input, and supported English [NWServer commands](https://nwn.wiki/pages/viewpage.action?pageId=53672645). The dashboard declines wildcard names, unsupported account characters, observed DM sessions and ambiguous targets. Do not grant untrusted users host or Docker access.
 
 ## Managing a world
 
@@ -102,7 +127,7 @@ The read-only host collector checks Docker status, reads the host's CPU, RAM and
 
 Player presence is reconstructed from standard join and departure messages in the current server run. It can differ from the game's roster if logs are rotated, incomplete or localized. Initial reads cover up to 30,000 log lines. When a gap is detected, the roster is marked partial and the count is withheld until the server confirms an empty world or a fresh game starts. Player events can predate the first monitoring sample. Missing history cannot be reconstructed from CPU or heartbeat values.
 
-The metrics database retains seven days of samples and player events plus current sessions. Account activity is pruned to 30 days on account events and invitations. Protect the installation directory, especially `data/`, `metrics/` and `world.json`. Keep them outside Git. The dashboard retains no raw game log, chat, player IPs or connection keys. The repository contains no game module, player records or deployment configuration.
+The metrics database retains seven days of samples and player events plus current sessions. Account activity is pruned to 30 days on account events and invitations. Protect the installation directory, especially `data/`, `metrics/` and `world.json`. Keep them outside Git. Login IPs are stored in the private metrics database for up to seven days and pruned during collection. The dashboard stores no raw game log, chat or connection keys. Staff changes are retained for 90 days with cleanup on subsequent changes. Dashboard account names and action outcomes appear in the private operation history. The repository contains no game module, player records or deployment configuration.
 
 ## Local development
 

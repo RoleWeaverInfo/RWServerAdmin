@@ -14,6 +14,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
+from . import roles
 import telemetry
 from .models import Authenticator, Invitation, LoginEvent
 
@@ -35,7 +36,19 @@ class PrivateHeaders:
 
 
 def page(request, name, **kwargs):
-    return render(request, name + ".html", {"world": settings.WORLD, **kwargs})
+    level = roles.role(request.user)
+    return render(
+        request,
+        name + ".html",
+        {
+            "world": settings.WORLD,
+            "level": level,
+            "can_admin": level == roles.ADMIN,
+            "can_moderate": level in (roles.ADMIN, roles.MOD),
+            "can_operate": level in (roles.ADMIN, roles.OP),
+            **kwargs,
+        },
+    )
 
 
 @require_GET
@@ -45,6 +58,8 @@ def asset(request, name):
         "console.js",
         "controls.js",
         "controls.css",
+        "manage.css",
+        "manage.js",
         "range.svg",
         "mark.svg",
     }:
@@ -156,17 +171,39 @@ def setup(request):
             return throttle()
         if form.is_valid():
             with transaction.atomic():
-                count, _ = Invitation.objects.filter(
-                    pk=form.cleaned_data["invitation"], expires__gt=timezone.now()
-                ).delete()
-                if count:
+                invite = (
+                    Invitation.objects.select_related("issued_by")
+                    .filter(
+                        pk=form.cleaned_data["invitation"], expires__gt=timezone.now()
+                    )
+                    .first()
+                )
+                if (
+                    invite
+                    and (
+                        not invite.requested_user
+                        or invite.requested_user == form.cleaned_data["username"]
+                    )
+                    and (
+                        (not invite.issued_by_id and invite.level == roles.VIEW)
+                        or (
+                            invite.issued_by_id
+                            and roles.role(invite.issued_by) == roles.ADMIN
+                        )
+                    )
+                ):
+                    invite.delete()
                     user = form.save(commit=False)
                     user.is_staff = True
                     user.save()
+                    roles.assign(user, invite.level)
                     login(request, user)
                     audit(user, "Account created")
                     return redirect("/")
-                form.add_error("invitation", "This invitation is no longer available.")
+                form.add_error(
+                    "invitation",
+                    "Check your invitation code and the assigned username.",
+                )
     return page(request, "auth", setup=True, form=form)
 
 

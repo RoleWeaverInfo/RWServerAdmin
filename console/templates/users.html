@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}User management{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="/assets/controls.css"><link rel="stylesheet" href="/assets/manage.css"><script defer src="/assets/manage.js"></script>{% endblock %}
+{% block content %}
+<div class="hero"><div class="wrap"><div class="eyebrow">{{ world }} &nbsp; / &nbsp; Administration</div>
+<div class="heading"><h1>User management</h1></div><div>Manage access to RWServerAdmin</div></div></div>
+<main class="wrap control">
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+{% if invitation_code %}<section class="panel invitation">
+<h2>Invitation for {{ invited }}</h2><p>Give {{ invited }} this username and code privately. They can open <a href="/setup/">account setup</a> through their own SSH tunnel and choose a password. The code works once for 20 minutes.</p>
+<code>{{ invitation_code }}</code><button class="soft" type="button" id="copy">Copy code</button></section>{% endif %}
+<div class="toolbar"><h2>Dashboard accounts</h2><button class="soft primary-btn" type="button" data-task="invite" data-label="Invite user">+ Invite user</button></div>
+<section class="panel accounts">
+{% for member in members %}
+<div class="serviceRow">
+<span class="avatar">{{ member.username|first|upper }}</span>
+<div class="info"><h3>{{ member.username }}{% if member == user %} (you){% endif %}</h3><small>{% if member.last_login %}Signed in {{ member.last_login|date:"M j, Y H:i" }} UTC{% else %}No sign-in recorded{% endif %}</small></div>
+<span class="badge {% if member.is_active %}good{% endif %}">{{ member.level }}</span>
+{% if member != user and not member.is_superuser %}
+<div class="buttons">{% if member.is_active %}
+<button class="soft" data-task="role" data-level="{{ member.level }}" data-label="Change role" data-target="{{ member.pk }}" data-name="{{ member.username }}">Change role</button>
+<button class="soft stop" data-task="disable" data-label="Disable account" data-target="{{ member.pk }}" data-name="{{ member.username }}">Disable</button>
+{% else %}<button class="soft" data-task="enable" data-label="Enable account" data-name="{{ member.username }}" data-target="{{ member.pk }}">Enable</button>{% endif %}</div>
+{% endif %}</div>
+{% endfor %}
+</section>
+<div class="pair">
+<section class="panel"><h2>Access levels</h2>
+<p><strong>Viewer</strong> · View health, player names and activity.</p>
+<p><strong>Moderator</strong> · Also kick, ban and unban players.</p>
+<p><strong>Operator</strong> · View activity and manage the game, settings, passwords and backups.</p>
+<p><strong>Administrator</strong> · All permissions, including IP addresses and user management.</p>
+</section>
+<section class="panel"><h2>Pending invitations</h2>
+{% for invitation in pending %}<div class="record"><div><strong>{{ invitation.requested_user|default:"Open invitation" }}</strong><small>{{ invitation.level }} · Expires {{ invitation.expires|date:"H:i" }} UTC</small></div>
+<button class="soft stop" type="button" data-task="cancel" data-target="{{ invitation.pk }}" data-name="{{ invitation.requested_user|default:'Open invitation' }}" data-label="Revoke invitation">Revoke</button></div>
+{% empty %}<p>No invitations pending.</p>{% endfor %}
+</section>
+</div>
+<section class="panel log"><h2>Access history</h2>
+{% for event in actions %}<div class="record"><div>{{ event.action }} · <strong>{{ event.target }}</strong><small>{{ event.actor }} · {{ event.when|date:"M j, H:i" }} UTC</small></div></div>{% empty %}<p>No changes recorded yet.</p>{% endfor %}
+</section>
+<dialog id="review" aria-labelledby="heading">
+<form id="confirm" method="post" autocomplete="off">{% csrf_token %}
+<div class="eyebrow">Dashboard access</div><h2 id="heading"></h2>
+<input type="hidden" name="action"><input type="hidden" name="target">
+<label id="newuser">Username<input type="text" maxlength="150" name="username" required></label>
+<label id="roles">Access level<select name="level">{% for level in levels %}<option>{{ level }}</option>{% endfor %}</select></label>
+<div class="alert" id="impact"></div>
+<label class="check"><input type="checkbox" name="confirm" value="YES" required>I confirm this access change.</label>
+<label>Your RWServerAdmin password<input type="password" name="current_password" required autocomplete="current-password"></label>
+<div class="buttons"><button type="button" class="soft" id="cancel">Cancel</button><button class="primary" id="submit">Confirm</button></div>
+</form></dialog>
+<footer>RWServerAdmin <span>Dashboard roles are separate from in-game privileges</span></footer>
+</main>{% endblock %}

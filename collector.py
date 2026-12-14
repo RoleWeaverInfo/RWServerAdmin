@@ -10,11 +10,12 @@ import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
+import player_records
 
 INTERVAL = 15
 TAIL = 30000
 WEEK = 7 * 86400
-# Only standard server lines. Never retain chat, connection keys, IPs or redirector duplicates.
+# Only standard server lines. Never retain chat, connection keys or redirector duplicates.
 LOG = re.compile(
     r"^(?P<stamp>\d{4}-\d\d-\d\dT[0-9:.]+Z) \[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+\w+\s+\d+\s+\d+:\d+:\d+(?: \d{4})?\]\s+"
     r"(?P<account>[^()\[\]\x00-\x1f]{1,100}?) \((?P<character>[^\x00-\x1f]{1,100})\) has "
@@ -65,6 +66,8 @@ def database(folder):
        CREATE TABLE IF NOT EXISTS events(stamp TEXT PRIMARY KEY,at INTEGER,kind TEXT,account TEXT,
                                          character TEXT,role TEXT,duration INTEGER);
        CREATE INDEX IF NOT EXISTS events_at ON events(at);
+       CREATE TABLE IF NOT EXISTS addresses(stamp TEXT PRIMARY KEY,at INTEGER,ip TEXT);
+       CREATE INDEX IF NOT EXISTS dates_by_account ON events(account,stamp);
        CREATE TABLE IF NOT EXISTS cursor(id INTEGER PRIMARY KEY,epoch TEXT,since INTEGER,partial INTEGER);
        CREATE TABLE IF NOT EXISTS roster(account TEXT PRIMARY KEY,character TEXT,role TEXT,joined INTEGER);
     """)
@@ -219,7 +222,7 @@ def read_log(con, project, epoch, now):
     return rows, old or len(rows) >= TAIL
 
 
-def sample(con, root, project, previous):
+def sample(con, root, project, previous, recent=None):
     now = int(time.time())
     host_info, ticks = host(root, previous)
     services = {
@@ -260,6 +263,29 @@ def sample(con, root, project, previous):
     with con:
         if log is not None:
             partial = update_players(con, game["started"], now, *log)
+            # Keep only sanitized connection metadata for a bounded time across polls.
+            if recent is not None:
+                if recent.get("epoch") != game["started"]:
+                    recent.clear()
+                    rows = command(
+                        "logs",
+                        "--timestamps",
+                        "--tail",
+                        str(TAIL),
+                        "--since",
+                        game["started"],
+                        "--until",
+                        str(now),
+                        f"{project}-nwserver-1",
+                        logs=True,
+                    ).splitlines()
+                    recent["epoch"] = game["started"]
+                else:
+                    rows = recent["rows"] + log[0]
+                recent["rows"] = player_records.sanitize(rows, now)
+                player_records.index(con, rows, now)
+            else:
+                player_records.index(con, log[0], now)
             state["coverage"] = "partial" if partial else "observed"
             state["roster"] = [
                 dict(zip(("account", "character", "role", "joined"), r))
@@ -296,12 +322,13 @@ def main():
     with (args.metrics / "collector.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         con = database(args.metrics)
+        recent = {}
         previous = cpu_ticks()
         time.sleep(0.3)
         while True:
             start = time.monotonic()
             try:
-                previous = sample(con, root, args.project, previous)
+                previous = sample(con, root, args.project, previous, recent)
             except Exception as exc:
                 if args.once:
                     raise

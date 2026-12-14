@@ -4,8 +4,8 @@
 {% block content %}
 <main class="gate">
 <div class="login"><p class="eyebrow">{{ world }}</p>
-<h1>{% if setup %}Create administrator{% else %}Welcome back{% endif %}</h1>
-<p>{% if setup %}Use the invitation from the server owner.{% else %}Sign in to your server dashboard.{% endif %}</p>
+<h1>{% if setup %}Create dashboard account{% else %}Welcome back{% endif %}</h1>
+<p>{% if setup %}Enter the invitation code and assigned username.{% else %}Sign in to your server dashboard.{% endif %}</p>
 {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 {% for field in form %}{% for e in field.errors %}<div class="alert" role="alert">{{ e }}</div>{% endfor %}{% endfor %}
 <form method="post">

@@ -20,6 +20,7 @@ FIELDS = {"name", *BOUNDS}
 PASSWORDS = {"player", "dm", "dashboard"}
 SERVICES = {"game", "addon", "all"}
 ACTIONS = {"start", "stop", "restart"}
+MODERATION = {"kick", "ban", "unban"}
 
 
 class Refused(Exception):
@@ -49,7 +50,19 @@ def validate(req):
         type(changes) is dict
         and all(type(k) is str and type(v) is str for k, v in changes.items())
     )
-    if action in ACTIONS:
+    if action in MODERATION:
+        require(target == "player" and set(changes) == {"record"})
+        require(
+            re.fullmatch(
+                (
+                    r"[0-9a-f]{64}"
+                    if action == "unban"
+                    else r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z"
+                ),
+                changes["record"],
+            )
+        )
+    elif action in ACTIONS:
         require(target in SERVICES and not changes)
     elif action == "backup":
         require(target == "all" and not changes)

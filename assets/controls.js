@@ -19,6 +19,7 @@ function show(id,message,kind="") {
   if(id==="job")$(id).className="job "+kind;
 }
 function title(action,target) {
+  if(["kick","ban","unban"].includes(action)) return action[0].toUpperCase()+action.slice(1)+" player";
   if(action==="password") return target==="all"?"Change all three passwords":"Change "+names[target].toLowerCase()+" password";
   if(action==="settings"||action==="backup")return verbs[action];
   return verbs[action]+" "+(target==="all"?"all services":names[target]);

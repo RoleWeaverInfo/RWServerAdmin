@@ -1,6 +1,7 @@
 """Owner-side adapter to an explicitly approved rw-admin installation."""
 
 import hashlib
+import moderation
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 
 from control_protocol import (
     ACTIONS,
+    MODERATION,
     FIELDS,
     LIMIT,
     Refused,
@@ -67,7 +69,7 @@ def snapshot(admin):
     )
 
 
-def dispatch(admin, req, progress):
+def dispatch(admin, req, progress, identify=lambda account: None):
     validate(req)
     admin.preflight()
     with admin.lock():
@@ -77,6 +79,8 @@ def dispatch(admin, req, progress):
             "Settings or services changed. Reload and review before trying again.",
         )
         action, target, values = req["action"], req["target"], req["changes"]
+        if action in MODERATION:
+            return moderation.execute(admin, req, progress, identify)
         if action in ACTIONS:
             services = admin.TARGETS[target]
             if action != "start":
@@ -146,6 +150,18 @@ class Controller:
                 "history": [row.copy() for row in self.history[:15]],
             }
 
+    def player_status(self, include_bans):
+        with self.mutex:
+            result = {
+                "busy": self.busy,
+                "history": [
+                    row.copy() for row in self.history if row["action"] in MODERATION
+                ][:30],
+            }
+            if include_bans and not self.busy:
+                result["bans"] = moderation.list_accounts(self.admin)
+            return result
+
     def submit(self, req):
         validate(req)
         with self.mutex:
@@ -178,7 +194,12 @@ class Controller:
 
         state, message = "done", "Completed"
         try:
-            dispatch(self.admin, req, progress)
+
+            def identify(account):
+                with self.mutex:
+                    job["account"] = account
+
+            dispatch(self.admin, req, progress, identify)
             if req["action"] == "backup":
                 message = "Private backup verified"
             if req["action"] == "settings" or (
@@ -221,11 +242,14 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             msg = receive(self.rfile, LIMIT)
             controller = self.server.controller
-            result = (
-                controller.status()
-                if msg == {"action": "status"}
-                else controller.submit(msg)
-            )
+            if msg in ({"action": "players"}, {"action": "bans"}):
+                result = controller.player_status(msg["action"] == "bans")
+            else:
+                result = (
+                    controller.status()
+                    if msg == {"action": "status"}
+                    else controller.submit(msg)
+                )
         except Refused as exc:
             result = {"error": str(exc)}
         except Exception:

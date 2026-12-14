@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% block title %}Players{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="/assets/controls.css"><link rel="stylesheet" href="/assets/manage.css"><script defer src="/assets/manage.js"></script>{% endblock %}
+{% block content %}
+<div class="hero"><div class="wrap"><div class="eyebrow">{{ world }} &nbsp; / &nbsp; Player management</div>
+<div class="heading"><h1>Players</h1></div><div>{% if live %}{{ sample.players }} online{% else %}Current player count unavailable{% endif %} &nbsp; · &nbsp; Seven days of login history</div></div></div>
+<main class="wrap control">
+<div class="tabrow"><nav class="filters" aria-label="Player views">
+<a href="/players/" {% if tab == "online" %}class="active"{% endif %}>Online</a>
+<a href="?view=history" {% if tab == "history" %}class="active"{% endif %}>Login history</a>
+{% if can_moderate %}
+<a href="?view=bans" {% if tab == "bans" %}class="active"{% endif %}>Account bans</a>
+<a href="?view=actions" {% if tab == "actions" %}class="active"{% endif %}>Moderation log</a>{% endif %}
+</nav>
+<form class="search" method="get"><input type="hidden" name="view" value="{{ tab }}">
+{% if tab == 'online' or tab == 'history' %}
+<input name="q" type="search" aria-label="Search by account or character" maxlength="100" placeholder="Account or character" value="{{ query }}"><button class="soft">Search</button>{% endif %}
+<a href="?view={{ tab }}&amp;p={{ number }}&amp;q={{ query|urlencode }}" class="link">Refresh</a></form></div>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+{% if busy %}<div class="job" id="running">An operation is in progress. Check the moderation log for updates.</div>{% endif %}
+{% if tab == 'online' and not live %}<div class="alert">The roster may be incomplete or out of date. Kicking is disabled until fresh data arrives.</div>{% endif %}
+{% if tab == 'online' or tab == 'history' %}
+<section class="panel list">
+<div class="sectionhead"><h2>{% if tab == 'online' %}Current roster{% else %}Player logins{% endif %}</h2><small>Times in UTC{% if can_admin %} · IPs visible to administrators only{% endif %}</small></div>
+{% if rows %}<table><thead><tr><th>Character</th><th>Account</th><th>Joined</th>{% if tab == 'history' %}<th>Left</th>{% endif %}{% if can_admin %}<th>IP address</th>{% endif %}{% if can_moderate %}<th>Actions</th>{% endif %}</tr></thead>
+<tbody>{% for row in rows %}<tr>
+<td class="name" data-label="Character">{{ row.character }}{% if row.role == "DM" %} · DM{% endif %}</td>
+<td data-label="Account">{{ row.account }}</td><td data-label="Joined">{{ row.at|date:"M j, H:i:s" }}</td>
+{% if tab == 'history' %}<td data-label="Left">{{ row.left|date:"M j, H:i:s"|default:"—" }}</td>{% endif %}
+{% if can_admin %}<td data-label="IP address">{% if row.ip %}<details><summary>Reveal</summary><code>{{ row.ip }}</code></details>{% else %}Unavailable{% endif %}</td>{% endif %}
+{% if can_moderate %}<td class="ops">{% if ready and row.editable %}<div class="buttons">
+{% if tab == "online" and live %}<button class="soft" data-task="kick" data-label="Kick player" data-target="{{ row.stamp }}" data-name="{{ row.account }}">Kick</button>{% endif %}
+<button class="soft stop" data-task="ban" data-label="Ban account" data-target="{{ row.stamp }}" data-name="{{ row.account }}">Ban</button></div>
+{% else %}<small>{% if not row.editable %}Protected{% else %}Unavailable{% endif %}</small>{% endif %}</td>{% endif %}
+</tr>{% endfor %}</tbody></table>
+{% else %}<div class="empty">{% if query %}No players match this search.{% elif tab == "online" and live %}No players online.{% else %}No matching player records.{% endif %}</div>{% endif %}
+</section>
+<div class="pager">{% if number > 1 %}<a href="?view={{ tab }}&amp;p={{ number|add:'-1' }}&amp;q={{ query|urlencode }}">← Previous</a>{% endif %}<small>Page {{ number }}</small>
+{% if more %}<a href="?view={{ tab }}&amp;p={{ number|add:'1' }}&amp;q={{ query|urlencode }}">Next →</a>{% endif %}</div>
+{% elif tab == "bans" %}
+<section class="panel"><h2>Account bans</h2>
+<p>This list covers player names banned by NWN. IP, wildcard and key rules remain under the server owner’s control.</p>
+{% for row in rows %}<div class="record"><div><strong>{{ row.account }}</strong></div>
+{% if row.editable and ready %}<button class="soft" data-task="unban" data-label="Unban account" data-target="{{ row.key }}" data-name="{{ row.account }}">Unban</button>{% else %}<small>Owner console only</small>{% endif %}</div>
+{% empty %}{% if ready %}<div class="empty">No account bans.</div>{% endif %}{% endfor %}
+</section>
+{% else %}
+<section class="panel"><h2>Moderation log</h2>
+{% for row in rows %}<div class="record {% if row.selected %}selected{% endif %}"><div><strong>{{ row.action|capfirst }} · {{ row.account|default:"Checking account" }}</strong><small>{{ row.actor }} · {{ row.started|date:"M j, H:i:s" }} UTC · {{ row.message }}</small></div>
+<span class="badge {% if row.state == 'done' %}good{% elif row.state != 'running' %}warn{% endif %}">{{ row.state|capfirst }}</span></div>
+{% empty %}<p>No dashboard moderation actions yet.</p>{% endfor %}</section>
+{% endif %}
+{% if can_moderate %}
+<dialog id="review" aria-labelledby="heading">
+<form id="confirm" method="post" autocomplete="off">{% csrf_token %}
+<div class="eyebrow">Player management</div><h2 id="heading"></h2>
+<input type="hidden" name="action"><input type="hidden" name="target">
+<div class="alert" id="impact"></div>
+<label class="check"><input type="checkbox" name="confirm" value="YES" required>I confirm this player action.</label>
+<label>Your RWServerAdmin password<input type="password" name="current_password" required autocomplete="current-password"></label>
+<div class="buttons"><button type="button" class="soft" id="cancel">Cancel</button><button class="primary" id="submit">Confirm</button></div>
+</form></dialog>
+{% endif %}
+<footer>RWServerAdmin <span>Player accounts and dashboard users are managed separately</span></footer>
+</main>
+{% endblock %}

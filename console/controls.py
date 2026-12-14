@@ -7,14 +7,12 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 import control_protocol as protocol
+from . import roles
 from .views import allowed, audit, limited, page, throttle
 
 
 def operator(request):
-    return (
-        allowed(request)
-        and request.user.groups.filter(name=protocol.OPERATORS).exists()
-    )
+    return roles.role(request.user) in (roles.ADMIN, roles.OP)
 
 
 def error(message, status):

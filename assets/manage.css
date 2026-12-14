@@ -1,0 +1,34 @@
+.hero{padding:20px 0 24px}
+.control{max-width:1190px}
+.bar{gap:clamp(18px,3vw,50px)}
+nav{gap:clamp(12px,2.1vw,32px)}
+.control .log{margin:18px 0}
+.primary-btn{color:white;background:#116963;border-color:#116963}
+.primary-btn:hover:not(:disabled){background:#104f54}
+.invitation code{font-size:16px;color:#15485e;background:#e5f4f4;padding:10px 14px;display:inline-block;overflow-wrap:anywhere;max-width:100%;margin:4px 10px 0 0}
+.info h3,.record strong,dialog h2{overflow-wrap:anywhere}
+.accounts .avatar{flex-shrink:0}
+.filters a.active{color:#113847;border-bottom:2px solid var(--sea)}
+.filters a{padding:9px 2px;white-space:nowrap}
+.search{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.search input{min-width:130px;flex:1}
+.search .link{white-space:nowrap}
+.control .list{padding:0}
+.control .list button{font-size:12px;padding:6px 10px}
+.control .list td,.control .list th{padding:13px 15px}
+.control .list .sectionhead{padding:15px}
+#summary p{font-size:14px}
+.control .badge{white-space:nowrap}
+td .buttons{flex-wrap:nowrap}
+.tabrow{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:22px 0;flex-wrap:wrap}
+.tabrow .filters{gap:20px;width:auto;height:auto;order:0}
+.tabrow .filters a{color:#44637b}
+.record.selected{background:#f0faf9;padding:12px;border-radius:6px}
+details summary{cursor:pointer;color:#126765;font-weight:600}
+.control .list td code{white-space:normal;overflow-wrap:anywhere;display:inline-block;max-width:170px}
+@media(max-width:940px){.bar{height:auto;flex-wrap:wrap;gap:0;padding-top:10px}header nav{order:2;width:100%;height:45px;gap:16px;overflow:auto}.me{order:1}}
+.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin:16px 0}
+#impact{white-space:pre-line}
+@media(max-width:960px){.brand{font-size:17px}.bar{gap:12px}.me span{display:none}}
+@media(max-width:860px){.tabrow .filters{gap:12px;width:100%}.search{width:100%}.bar{flex-wrap:wrap;height:auto;gap:2px}.me{order:1}nav{order:2;height:44px;width:100%;overflow-x:auto;gap:15px;justify-content:space-between}.accounts .info{min-width:46%}.control .toolbar h2{width:auto}}
+@media(max-width:680px){.control .list tr{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);padding:10px}.control .list thead{display:none}.control .list td{border:0;white-space:normal;overflow-wrap:anywhere;padding:7px}.control .list td:before{content:attr(data-label);display:block;font-size:11px;color:var(--dim);font-weight:500;margin-bottom:3px}.control .list .ops{grid-column:1/-1}.tabrow .filters{gap:10px;flex-wrap:nowrap;overflow:auto}.control .list td .buttons button{flex:1}.control .list table{table-layout:fixed}}
