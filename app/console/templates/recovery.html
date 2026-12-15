@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% block title %}Startup &amp; Recovery{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="/assets/controls.css"><link rel="stylesheet" href="/assets/recovery.css"><script defer src="/assets/recovery.js"></script>{% endblock %}
+{% block content %}
+<div class="hero"><div class="wrap">
+<div class="eyebrow">{{ world }} &nbsp; / &nbsp; Administration</div>
+<div class="heading"><h1>Startup &amp; Recovery</h1></div>
+<div id="population">Boot behavior, crash recovery and scheduled maintenance</div>
+</div></div>
+<main class="wrap control recovery">
+<div class="toolbar"><h2>Recovery status</h2><div class="refresh"><span id="sample" role="status">Connecting…</span><button class="soft" id="refresh">Refresh</button></div></div>
+<div class="job" id="notice" hidden role="status"></div>
+<div id="content" hidden>
+<section class="panel summary">
+<div><div class="eyebrow">Host monitor</div><strong id="worker"></strong><small id="watch"></small></div>
+<div><div class="eyebrow">Next restart</div><strong id="when"></strong><small id="what"></small></div>
+<div><div class="eyebrow">Service restarts</div><strong id="count"></strong><small>Across the configured services</small></div>
+</section>
+<form id="rules">
+<div class="columns">
+<section class="panel">
+<div class="sectionhead"><h2>Startup rules</h2><a href="/controls/">Server controls →</a></div>
+<p>Keep the current service policy or choose how each service responds to a reboot or crash.</p>
+{% for key, name in services %}
+<div class="policy"><div><h3>{{ name }}</h3><small id="state-{{ key }}">Checking…</small></div>
+<label><span class="sr">Startup rule for {{ name }}</span><select name="{{ key }}">
+<option value="inherit">Existing service policy</option>
+{% if key != 'redis' or not shared_redis %}
+{% if backend != 'systemd' %}<option value="unless-stopped">Resume unless stopped</option>{% endif %}
+<option value="always">Always restart</option>
+<option value="bounded">Retry crashes only</option>
+<option value="boot">{% if backend == 'systemd' %}Start at boot only{% else %}Start at boot + retry crashes{% endif %}</option>
+<option value="no">Manual start only</option>
+{% endif %}
+</select></label></div>
+{% endfor %}
+<label class="attempts">Maximum crash retries<input type="number" required name="tries" min="1" max="10" value="3"></label>
+{% if backend == 'systemd' %}
+<p>Retry crashes allows this many retries within five minutes. Start at boot only enables boot startup without crash retries. Always enables boot startup and unlimited retries. Existing policy removes this dashboard's override and restores its saved enablement. Shared Redis retains its host policy.</p>
+{% else %}
+<p>Applies to the two retry modes on nonzero exit. “Start at boot” also starts a previously stopped service after a host reboot. The game and addon need Redis.</p>
+<details><summary>How do the other rules work?</summary><p>Resume and Always allow unlimited Docker restarts. Resume respects a manual stop across reboots. Always brings it back when Docker restarts. Existing policy restores the setting recorded before dashboard management. Manual disables automatic starts and retries.</p><p>An unhealthy service is flagged for review. It is never stopped solely because a health check failed.</p></details>
+{% endif %}
+</section>
+<section class="panel">
+<div class="sectionhead"><h2>Scheduled restart</h2><button type="button" class="link" id="skip" hidden>Skip next</button></div>
+<p>Only running services restart. Times follow the selected time zone.</p>
+<div class="entries">
+<label>Repeat<select name="frequency"><option value="off">Off</option><option value="daily">Every day</option><option value="weekly">Weekly</option></select></label>
+<label>Services<select name="target"><option value="both">Game &amp; Role Weaver</option><option value="game">Game server</option><option value="addon">Role Weaver</option></select></label>
+<label id="day">Day<select name="weekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+<label>Time<input type="time" name="at" required></label>
+<label class="wide">Time zone<input name="zone" required list="zones" maxlength="64" placeholder="America/Edmonton"></label>
+<datalist id="zones"><option>UTC</option><option>America/Edmonton</option><option>America/New_York</option><option>America/Los_Angeles</option><option>Europe/London</option><option>Australia/Sydney</option></datalist>
+</div>
+<div class="countdown"><h3>In-game warnings</h3><p>Players get a countdown at 15, 10, 5 and 1 minute, then at 30 and 10 seconds. If the server cannot send a warning or give at least one minute of notice, the restart is skipped.</p></div>
+</section>
+</div>
+<div class="savebar panel"><span id="changes">Rules are up to date</span><button class="soft" type="button" id="reset">Discard edits</button><button class="primary" id="save" type="submit">Review changes</button></div>
+</form>
+<div class="columns">
+<section class="panel"><div class="sectionhead"><h2>Recovery history</h2><small>Latest first</small></div><div id="history"></div></section>
+<section class="panel"><div class="sectionhead"><h2>Discord notifications</h2><span class="badge" id="enabled"></span></div>
+<p>Optional alerts for failed checks, crashes and scheduled restarts. Messages exclude player details. Delivery is limited to one message per minute.</p>
+{% if can_admin %}
+<form id="alerts" autocomplete="off"><label>Discord webhook URL<input name="webhook" type="password" required maxlength="245" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password"></label>
+<button type="submit" class="soft" id="enable">Enable alerts</button> <button type="button" id="remove" class="soft stop" hidden>Disable alerts</button></form>
+{% else %}<p>Only dashboard administrators can change the destination.</p>{% endif %}
+</section>
+</div>
+</div></main>
+<dialog id="review" aria-labelledby="confirmTitle"><form id="confirm">{% csrf_token %}
+<div class="eyebrow">{{ world }}</div><h2 id="confirmTitle">Review changes</h2><div id="summary"></div>
+<div id="issue" hidden role="alert"></div>
+<label>Your RWServerAdmin password<input type="password" id="password" autocomplete="current-password" required></label>
+<label class="check"><input id="agree" type="checkbox" required> I confirm these changes</label>
+<div class="buttons"><button type="button" class="soft" id="cancel">Cancel</button><button type="submit" class="primary" id="apply">Apply changes</button></div>
+</form></dialog>
+{% endblock %}

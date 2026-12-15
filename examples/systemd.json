@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "backend": "systemd",
+  "world": "My Persistent World",
+  "project": "myworld",
+  "root": "/home/game/myworld",
+  "module": "MyWorld",
+  "port": 18763,
+  "addon_port": 8743,
+  "game_home": "/home/game/myworld/nwn-home",
+  "game_env": "/home/game/myworld/game.env",
+  "addon_config": "/home/game/.local/share/roleweaver/myworld/config.json",
+  "addon_python": "/home/game/.local/share/roleweaver/myworld/environments/REPLACE_WITH_INSTALLED_ENV/bin/python",
+  "addon_pythonpath": "/home/game/.local/share/roleweaver/myworld/current",
+  "console_fifo": "/home/game/myworld/nwserver-console.fifo",
+  "units": {
+    "nwserver": {"name": "nwn-myworld.service", "scope": "user"},
+    "roleweaver": {"name": "roleweaver-myworld.service", "scope": "user"},
+    "redis": {"name": "redis-server.service", "scope": "system"}
+  },
+  "manage_redis": false,
+  "backup_paths": [],
+  "hostname": ""
+}

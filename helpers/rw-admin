@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+"""Owner console for a configured Role Weaver persistent world. Python 3.11+."""
+import argparse
+import contextlib
+import datetime
+import getpass
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+BASE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BASE / "app"))
+import installation
+CFG = installation.validate(installation.read(BASE))
+ROOT = Path(CFG["root"])
+PROJECT = CFG["project"]
+COMPOSE = Path(CFG.get("compose_file", CFG["game_env"]))
+ENV = Path(CFG["game_env"])
+AUTH = Path(CFG["addon_config"]).parent / "dashboard-auth.json"
+GAME, ADDON, REDIS = "nwserver", "roleweaver", "redis"
+ORDER = (REDIS, ADDON, GAME)
+TARGETS = {"all": ORDER if CFG["manage_redis"] else (ADDON, GAME), "game": (GAME,), "addon": (ADDON,)}
+LABELS = {GAME: CFG["world"], ADDON: "Role Weaver", REDIS: "Redis"}
+NATIVE = None
+if CFG["backend"] == "systemd":
+    from native_backend import Native
+    NATIVE = Native(CFG)
+HEALTH = "import json,urllib.request,sys\nfrom pathlib import Path\nfrom roleweaver.dashboard_auth import probe_headers\nfrom roleweaver import __version__\ncfg=Path('/data/config.json')\ndef endpoint(name):\n    req=urllib.request.Request('http://127.0.0.1:8743/api/'+name,headers=probe_headers(cfg))\n    with urllib.request.urlopen(req,timeout=4) as res:return json.load(res)\nhealth=endpoint('health')\nresult=dict(version=__version__,health={k:v['state'] for k,v in health['components'].items() if k in ('bridge','redis','workers','database','application_probe')})\nb=health['components']['bridge']\nresult.update(translation_plugin=b.get('plugins',{}).get('RWTranslation'),translation_protocol=b.get('translation_protocol'),translation_service=health['components']['translations']['state'],heartbeat_age=b.get('heartbeat_age_seconds'),loaded_plugins=sum(v is True for v in b.get('plugins',{}).values()),protocols_match=b.get('expected_protocols')==b.get('observed_protocols'))\nif result['health'].get('bridge')=='healthy':\n    cp=endpoint('companions')\n    s=endpoint('state')\n    a=endpoint('actions')\n    result.update(companion_enabled=cp['enabled'],companion_applied=cp['applied_enabled'],profiles=len(s['npcs']),spawn=s['spawn_enabled'],redis=s['redis'],villages=len(a['config']['village_areas']),model_configured=s.get('provider') not in ('offline',None,''))\nprint(json.dumps(result))"
+
+class Problem(Exception):
+    pass
+
+def require(ok, reason):
+    if not ok:
+        raise Problem(reason)
+
+def run(cmd, *, payload=None, timeout=90, check=True):
+    try:
+        proc = subprocess.run([str(arg) for arg in cmd], input=payload, cwd=ROOT,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Problem("The server operation timed out. Check status before retrying.") from None
+    if check and proc.returncode:
+        # Docker errors can quote environment values. Never relay them to the console.
+        raise Problem(f"{Path(cmd[0]).name} returned {proc.returncode}. Check Docker access, free space and the runtime configuration.")
+    return proc.stdout.decode("utf-8", "replace").strip() if proc.returncode == 0 else ""
+
+def ctl(*args, **kw):
+    return installation.compose(CFG, *args, **kw)
+
+def container(service):
+    require(service in ORDER, "Unexpected service.")
+    return CFG["units"][service]["name"] if NATIVE else installation.container(CFG, service)
+
+def config():
+    if NATIVE:
+        env = NATIVE.environment()
+        require(all(name in env for name, _, _ in FIELDS.values()), "The game environment file is missing NWN settings. See docs/NATIVE.md.")
+        require(env.get("NWN_MODULE") == CFG["module"], "Unexpected module in the game environment file.")
+        return {GAME: {"environment": env}, ADDON: {}}
+    raw = json.loads(ctl("config", "--format", "json"))
+    require(raw.get("name") == PROJECT, "Unexpected Compose project.")
+    services = {key: raw["services"][value] for key, value in CFG["services"].items()}
+    for service, target, source in ((GAME, CFG.get("game_container_home", "/nwn/home"), CFG["game_home"]),
+                                    (ADDON, str(Path(CFG.get("addon_container_config", "/data/config.json")).parent), str(AUTH.parent))):
+        require(any(v.get("target") == target and v.get("source") == source for v in services[service].get("volumes", [])), "Unexpected persistent volume.")
+    env = services[GAME].get("environment", {})
+    require(env.get("NWN_MODULE") == CFG["module"], "Unexpected module.")
+    require(all(name in env for name, _, _ in FIELDS.values()), "The game launcher must expose all documented NWN settings.")
+    return services
+
+def state(service):
+    if NATIVE:
+        data = NATIVE.state(service)
+        return data["status"], data["health"]
+    result = run(["docker","inspect","--format",
+                  '{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.project.config_files"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',
+                  container(service)], check=False)
+    if not result:
+        return ("absent", "none")
+    parts = result.split("|")
+    require(len(parts)==5 and parts[:3]==[PROJECT,str(ROOT),str(COMPOSE)], "Container belongs to another deployment.")
+    return tuple(parts[-2:])
+
+def running(service):
+    return state(service)[0] == "running"
+
+def current():
+    return [s for s in ORDER if running(s)]
+
+def probe_script(script):
+    if NATIVE:
+        return NATIVE.probe(script)
+    prefix = "import os\nos.environ['RW_PROBE_CONFIG']=" + repr(CFG.get("addon_container_config", "/data/config.json")) + "\nos.environ['RW_PROBE_PORT']=" + repr(str(CFG["addon_port"])) + "\n"
+    return run(["docker", "exec", "-i", container(ADDON), "python3", "-B", "-"], payload=(prefix + script).encode(), timeout=15)
+
+def health():
+    if not running(ADDON):
+        return {}
+    script = HEALTH.replace("cfg=Path('/data/config.json')", "import os\ncfg=Path(os.environ['RW_PROBE_CONFIG'])")
+    script = script.replace("'http://127.0.0.1:8743/api/'+name", "'http://127.0.0.1:'+os.environ['RW_PROBE_PORT']+'/api/'+name")
+    return json.loads(probe_script(script))
+
+def preflight():
+    require(sys.version_info >= (3,11), "Use Python 3.11 or newer.")
+    require(os.getuid() != 0, "Run as the normal account that owns this world, without sudo.")
+    installation.owned(ROOT, directory=True)
+    installation.owned(BASE, directory=True)
+    installation.owned(BASE / "world.json")
+    installation.owned(ENV)
+    if NATIVE:
+        NATIVE.preflight()
+    else:
+        installation.owned(COMPOSE)
+        for var in ("DOCKER_HOST", "DOCKER_CONTEXT", "COMPOSE_FILE"):
+            require(not os.environ.get(var), f"Unset {var} before running this local console.")
+        run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)
+    config()
+    for service in ORDER:
+        state(service)
+
+def wait_running(service, seconds=110):
+    end = time.monotonic()+seconds
+    while time.monotonic()<end:
+        status, check = state(service)
+        if status=="running" and check in ("none","healthy"):
+            return
+        if status in ("dead","exited","absent"):
+            break
+        time.sleep(2)
+    raise Problem(f"{LABELS[service]} did not start cleanly.")
+
+def wait_bridge(seconds=110):
+    print("Checking the game heartbeat …",flush=True)
+    end=time.monotonic()+seconds
+    good=0
+    while time.monotonic()<end:
+        h=health()
+        if (h.get("health",{}).get("bridge")=="healthy" and h.get("protocols_match")
+            ):
+            good+=1
+            if good>=2:
+                print("Game connected. Bridge protocols confirmed.")
+                return
+        else:
+            good=0
+        time.sleep(3)
+    raise Problem("No healthy game heartbeat. Check the game and Addon status.")
+
+def start(services):
+    required=set(services)
+    if (GAME in required or ADDON in required) and CFG["manage_redis"]:
+        required.add(REDIS)
+    for s in ORDER:
+        if s in required:
+            if not running(s):
+                print("Starting "+LABELS[s]+" …",flush=True)
+                if NATIVE:
+                    NATIVE.action(s, "start")
+                elif s==REDIS and state(s)[0]!="absent":
+                    ctl("start",CFG["services"][s])
+                else:
+                    ctl("up","-d","--no-build","--pull","never","--no-deps",CFG["services"][s],timeout=160)
+            wait_running(s)
+    if running(GAME) and running(ADDON):
+        wait_bridge()
+
+def stop(services):
+    for s in reversed(ORDER):
+        if s in services and state(s)[0] in ("running","restarting","paused"):
+            if s==REDIS:
+                require(not running(GAME) and not running(ADDON), "Redis is still needed by a service.")
+            print("Stopping "+LABELS[s]+" …",flush=True)
+            NATIVE.action(s, "stop") if NATIVE else ctl("stop","-t","75",CFG["services"][s],timeout=110)
+            require(not running(s), "Service did not stop.")
+
+def timestamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+
+def write_file(p, data, mode=0o600):
+    require(not p.is_symlink() and p.parent.resolve()==p.parent, "Refusing a linked path.")
+    fd,name=tempfile.mkstemp(dir=p.parent,prefix=".rw-admin-")
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            os.fchmod(stream.fileno(),mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name,p)
+        dfd=os.open(p.parent,os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+def protected_folder(prefix):
+    parent=BASE/"backups"
+    require(parent.resolve()==parent,"Unexpected backup path.")
+    parent.mkdir(mode=0o700,exist_ok=True)
+    path=parent/(prefix+"-"+timestamp())
+    path.mkdir(mode=0o700)
+    return path
+
+# All setting changes go through the same private Compose env file as rwctl.
+FIELDS={
+    "name": ("NWN_SERVERNAME","Server name","-servername"),
+    "public": ("NWN_PUBLICSERVER","Show in the NWN server list","-publicserver"),
+    "slots": ("NWN_MAXCLIENTS","Player slots","-maxclients"),
+    "min": ("NWN_MINLEVEL","Minimum level","-minlevel"),
+    "max": ("NWN_MAXLEVEL","Maximum level","-maxlevel"),
+    "difficulty": ("NWN_DIFFICULTY","Difficulty","-difficulty"),
+    "pvp": ("NWN_PVP","PvP","-pvp"),
+    "autosave": ("NWN_AUTOSAVEINTERVAL","Autosave interval in minutes","-autosaveinterval"),
+    "pause": ("NWN_PAUSEANDPLAY","Players may pause","-pauseandplay"),
+    "player": ("NWN_PLAYERPASSWORD","Player password","-playerpassword"),
+    "dm": ("NWN_DMPASSWORD","DM password","-dmpassword"),
+}
+BOUNDS={"public":(0,1),"slots":(1,96),"min":(1,40),"max":(1,40),"difficulty":(1,4),
+        "pvp":(0,2),"autosave":(0,1440),"pause":(0,1)}
+DISPLAY=[k for k in FIELDS if k not in ("player","dm")]
+PASSWORDS=("player","dm","dashboard")
+
+def validate(changes,env):
+    require(bool(changes),"No changes requested.")
+    for key,value in changes.items():
+        require(isinstance(value,str) and value.isprintable(),"Values must be printable text.")
+        if key=="dashboard":
+            require(8<=len(value)<=256,"The dashboard requires 8–256 characters.")
+        elif key=="name":
+            require(value==value.strip() and 1<=len(value.encode())<=64,"Choose a name of 1–64 bytes without surrounding spaces.")
+            require(not any(c in value for c in "'\\\r\n"), "Avoid single quotes and backslashes in the server name.")
+        elif key in ("player","dm"):
+            require(bool(re.fullmatch(r"[!-~]{1,32}",value)) and not any(c in value for c in "'\\\""),
+                    "Use 1–32 printable ASCII characters without spaces, quotes or backslashes.")
+        elif key in BOUNDS:
+            lo,hi=BOUNDS[key]
+            require(value.isascii() and value.isdecimal() and len(value)<=4 and lo<=int(value)<=hi and str(int(value))==value,
+                    f"Choose a whole number from {lo} to {hi}.")
+        else:
+            raise Problem("Unknown setting.")
+    if "min" in changes or "max" in changes:
+        low=int(changes.get("min",env["NWN_MINLEVEL"]))
+        high=int(changes.get("max",env["NWN_MAXLEVEL"]))
+        require(low<=high,"Minimum level cannot be higher than the maximum.")
+    if "player" in changes or "dm" in changes:
+        require(changes.get("player",env.get("NWN_PLAYERPASSWORD"))!=changes.get("dm",env.get("NWN_DMPASSWORD")),
+                "Use different player and DM passwords.")
+
+def edited(data,updates):
+    lines=data.decode("utf-8").splitlines(keepends=True)
+    for key,value in updates.items():
+        name=FIELDS[key][0]
+        matches=[i for i,line in enumerate(lines) if re.match(r"^\s*(?:export\s+)?"+name+r"\s*=",line)]
+        require(len(matches)==1, "Expected exactly one definition of "+name+" in runtime.env.")
+        i=matches[0]
+        old=lines[i]
+        require(old.partition("=")[2].strip()[:1] not in ("'",'"') or
+                re.fullmatch(r"""(?:'[^']*'|"(?:[^"\\]|\\.)*")\s*(?:#.*)?""",old.partition("=")[2].strip()),
+                "A multi-line setting needs manual review.")
+        lines[i]=name+"='"+value+"'"+old[len(old.rstrip("\r\n")):]
+    return "".join(lines).encode("utf-8")
+
+def change_dashboard(value):
+    # The Addon's own password writer handles hashing and revoking existing logins.
+    script="""from pathlib import Path
+import sys
+from roleweaver.dashboard_auth import DashboardAuth,set_password
+path=Path('/data/config.json')
+password=sys.stdin.buffer.read().decode('utf-8')
+set_password(path,password)
+if not DashboardAuth(path,8743).login(password):raise SystemExit(1)
+print('verified')
+"""
+    script = script.replace("path=Path('/data/config.json')", "path=Path(" + repr(CFG["addon_config"] if NATIVE else CFG.get("addon_container_config", "/data/config.json")) + ")")
+    script = script.replace("DashboardAuth(path,8743)", "DashboardAuth(path," + str(CFG["addon_port"]) + ")")
+    if NATIVE:
+        source = NATIVE.source_path()
+        if source:
+            script = "import sys\nsys.path.insert(0, " + repr(source) + ")\n" + script
+        require(run([CFG["addon_python"], "-B", "-c", script], payload=value.encode()) == "verified", "Dashboard verification failed.")
+        return
+    if running(ADDON):
+        cmd=["docker","exec","-i",container(ADDON),"python3","-B","-c",script]
+    else:
+        cmd=["docker","run","--rm","--network","none","--pull","never","-i",
+             "--user",f"{os.getuid()}:{os.getgid()}","--volume",str(AUTH.parent)+":"+str(Path(CFG.get("addon_container_config", "/data/config.json")).parent)+":rw",
+             "--entrypoint","python3",config()[ADDON]["image"],"-B","-c",script]
+    require(run(cmd,payload=value.encode())=="verified","Dashboard verification failed.")
+
+def rebuild_game():
+    print("Applying configuration to " + CFG["world"] + " …",flush=True)
+    if running(GAME):
+        stop([GAME])
+    NATIVE.action(GAME, "start") if NATIVE else ctl("up","-d","--no-build","--pull","never","--no-deps","--force-recreate",CFG["services"][GAME],timeout=165)
+    wait_running(GAME)
+    if running(ADDON):
+        wait_bridge()
+    else:
+        time.sleep(6)
+        wait_running(GAME)
+
+def verify_game(updates):
+    if NATIVE:
+        NATIVE.verify_game(FIELDS, updates)
+        return
+    # Compare inside the game container without echoing passwords or passing them to docker as arguments.
+    for key,value in updates.items():
+        name,_,flag=FIELDS[key]
+        program=r"""expected=$(cat)
+actual=$(printenv "$1") || exit 8
+[ "$actual" = "$expected" ] || exit 9
+for f in /proc/[0-9]*/cmdline; do
+    case "$(readlink "${f%/*}/exe" 2>/dev/null)" in */nwserver*) ;; *) continue ;; esac
+    [ -r "$f" ] || continue
+    if tr '\000' '\n' < "$f" | awk -v flag="$2" -v field="$1" '
+       prior==flag && ("#" $0)==("#" ENVIRON[field]) {ok=1}
+       {prior=$0}
+       END {exit (ok ? 0 : 1)}'; then
+        echo verified
+        exit 0
+    fi
+done
+exit 10
+"""
+        result=run(["docker","exec","-i",container(GAME),"/bin/sh","-c",program,"verify",name,flag],
+                   payload=value.encode(),check=False,timeout=15)
+        require(result=="verified","The game did not confirm "+FIELDS[key][1]+".")
+
+def apply_settings(changes):
+    env=config()[GAME]["environment"]
+    validate(changes,env)
+    updates={k:v for k,v in changes.items() if k!="dashboard"}
+    is_live=running(GAME)
+    require(state(GAME)[0] in ("running","exited","created","absent","dead"),"Game is transitioning. Check status and retry.")
+    old=ENV.read_bytes()
+    saved=protected_folder("admin-settings")
+    if updates:
+        write_file(saved/"runtime.env",old)
+    if "dashboard" in changes:
+        write_file(saved/AUTH.name,AUTH.read_bytes())
+    print("Private settings backup:",saved,flush=True)
+    game_touched=False
+    try:
+        if updates:
+            write_file(ENV,edited(old,updates))
+            effective=config()[GAME]["environment"]
+            require(effective==dict(env,**{FIELDS[k][0]:v for k,v in updates.items()}),
+                    "Unexpected effective settings. Check Compose overrides.")
+            if is_live:
+                game_touched=True
+                rebuild_game()
+                verify_game(updates)
+                print("Verified in the running game:",", ".join(FIELDS[k][1] for k in updates))
+            else:
+                print("Game is stopped. Settings will take effect at next start.")
+        if "dashboard" in changes:
+            change_dashboard(changes["dashboard"])
+            if running(ADDON):
+                require(health().get("version"),"Dashboard is not responding after the update.")
+            print("Dashboard password verified. Previous logins are revoked.")
+    except BaseException:
+        print("Change failed. Restoring the saved settings …",flush=True)
+        if updates:
+            write_file(ENV,old)
+        if "dashboard" in changes:
+            write_file(AUTH,(saved/AUTH.name).read_bytes())
+        if game_touched:
+            rebuild_game()
+        print("Previous settings restored.",flush=True)
+        raise
+
+def backup():
+    import hashlib
+    base = protected_folder("owner")
+    archive = base / "world.tar.gz"
+    paths = [Path(CFG["game_home"]), AUTH.parent, ENV, COMPOSE, BASE / "world.json", BASE / "helpers", BASE / "app"]
+    paths += [Path(v) for v in CFG.get("backup_paths", [])]
+    paths = list(dict.fromkeys(paths))
+    for p in paths:
+        require(p.exists() and p.resolve() == p and p != BASE and p not in base.parents, "Backup inputs must exist and exclude the RWServerAdmin backup directory.")
+    estimate = sum(f.stat().st_size for p in paths for f in ([p] if p.is_file() else p.rglob("*")) if f.is_file() and not f.is_symlink())
+    require(shutil.disk_usage(base).free > estimate + 512 * 1024**2, "Not enough free disk space for a backup.")
+    before = current()
+    managed = TARGETS["all"]
+    manifest = {f"input-{i}/{p.name}": str(p) for i, p in enumerate(paths)}
+    try:
+        stop(managed)
+        require(not any(running(x) for x in managed), "Services are still running.")
+        with tarfile.open(base / "archive.partial", "x:gz", dereference=False) as tar:
+            for key, p in zip(manifest, paths):
+                tar.add(p, arcname=key)
+        (base / "archive.partial").rename(archive)
+    finally:
+        if before:
+            start(tuple(x for x in before if x in managed))
+    with tarfile.open(archive, "r:gz") as tar:
+        names = set()
+        for entry in tar:
+            names.add(entry.name)
+            if entry.isfile():
+                with tar.extractfile(entry) as stream:
+                    while stream.read(1024 * 1024):
+                        pass
+        require(set(manifest) <= names, "Incomplete archive.")
+    write_file(base / "MANIFEST.json", json.dumps(manifest, indent=2).encode())
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    write_file(base / "SHA256SUMS", (digest + "  world.tar.gz\n").encode())
+    print("Verified private backup:", archive)
+
+def confirm(message):
+    require(sys.stdin.isatty(), "Use an interactive SSH terminal to confirm this change.")
+    print(message)
+    if input("Type YES to continue, or press Enter to cancel: ").strip()!="YES":
+        print("Cancelled.")
+        return False
+    return True
+
+def status():
+    env=config()[GAME]["environment"]
+    print("\n" + CFG["world"] + " / Role Weaver")
+    print("Game port       " + env.get("NWN_PORT", "See your game launcher"))
+    for s in (GAME,ADDON,REDIS):
+        phase,check=state(s)
+        print(f"{LABELS[s]:16} {phase}"+("  "+check if check!="none" else ""))
+    print("Name            ",str(env.get("NWN_SERVERNAME","")).encode("unicode_escape").decode())
+    print("Server listing  ",{"1":"Public listing requested","0":"Unlisted"}.get(env.get("NWN_PUBLICSERVER"),"Unknown"))
+    print("Players         ",env.get("NWN_MAXCLIENTS","?"),"slots, levels",env.get("NWN_MINLEVEL","?"),"to",env.get("NWN_MAXLEVEL","?"))
+    if running(ADDON):
+        h=health()
+        if h:
+            print("Addon version   ",h.get("version","?"))
+            print("Game bridge     ",h.get("health",{}).get("bridge","unknown"))
+            print("Translation     ",h.get("translation_service","unknown")," / plugin protocol",h.get("translation_protocol") or "not reported")
+            if "profiles" in h:
+                print("NPC profiles    ",h["profiles"])
+                print("Companion AI    ",{True:"on",False:"off"}.get(h.get("companion_applied"),"pending"))
+        else:
+            print("Dashboard check unavailable. Try again after startup.")
+    print("Free disk       ",shutil.disk_usage(ROOT).free//1024**3,"GiB")
+
+def show_settings():
+    env=config()[GAME]["environment"]
+    print("\nGame settings")
+    for i,key in enumerate(DISPLAY,1):
+        name,label,_=FIELDS[key]
+        value=str(env.get(name,"?")).encode("unicode_escape").decode()
+        if key=="public":
+            value={"0":"0 (unlisted)","1":"1 (public requested)"}.get(value,value)
+        print(f"  {i}. {label}  [{value}]")
+    print("  0. Back")
+
+def choose(options,prompt="Choice"):
+    for i,(_,label) in enumerate(options,1):
+        print(f"  {i}. {label}")
+    print("  0. Back")
+    while True:
+        v=input(prompt+" > ").strip()
+        if v in ("0",""):
+            return None
+        if v in {str(i) for i in range(1,len(options)+1)}:
+            return options[int(v)-1][0]
+        print("Choose a number from this menu.")
+
+def do_settings():
+    show_settings()
+    v=input("Change setting number > ").strip()
+    if v in ("0",""):
+        return
+    require(v in {str(i) for i in range(1,len(DISPLAY)+1)},"Choose a number from the settings menu.")
+    key=DISPLAY[int(v)-1]
+    if key=="public":
+        print("0 keeps direct connect available. 1 requests public listing with the current player password.")
+        print("Public listing also depends on the master server and network reachability.")
+    if key=="autosave":
+        print("0 disables periodic autosaves.")
+    hint=" (%d–%d)"%BOUNDS[key] if key in BOUNDS else ""
+    value=input("New "+FIELDS[key][1]+hint+" [Enter cancels] > ")
+    if value:
+        commit({key:value})
+
+def do_passwords(target=None):
+    if not target:
+        target=choose([("player","Player password"),("dm","Dungeon Master password"),
+                       ("dashboard","Dashboard password"),("all","All three in one update")])
+    if not target:
+        return
+    require(sys.stdin.isatty(),"Password changes require an interactive terminal.")
+    changes={}
+    for k in PASSWORDS if target=="all" else [target]:
+        label="Dashboard password" if k=="dashboard" else FIELDS[k][1]
+        print("Use 8–256 characters." if k=="dashboard" else "Use 1–32 ASCII characters without spaces, quotes or backslashes.")
+        v=getpass.getpass("New "+label+" [Enter cancels] > ")
+        if not v:
+            print("Cancelled.")
+            return
+        require(v==getpass.getpass("Repeat "+label+" > "),"Passwords did not match. No changes made.")
+        changes[k]=v
+    commit(changes)
+
+def commit(changes):
+    validate(changes,config()[GAME]["environment"])
+    warnings=[]
+    if "dashboard" in changes:
+        warnings.append("Existing dashboard logins will end.")
+    if any(k!="dashboard" for k in changes):
+        warnings.append("This restarts the game and disconnects players if it is running.")
+    if changes.get("public")=="1":
+        warnings.append("The server will request a public listing. The dashboard stays private.")
+    if confirm(" ".join(warnings)):
+        apply_settings(changes)
+        if "public" in changes:
+            print("Check the NWN server browser from another connection to confirm visibility.")
+
+def manage(action,group):
+    services=TARGETS[group]
+    if action=="start":
+        start(services)
+    elif action in ("stop","restart"):
+        warning="Players may be disconnected." if GAME in services else "AI replies will pause and dashboard logins will expire."
+        if not confirm(f"{action.capitalize()} {group}? "+warning):
+            return
+        stop(services)
+        if action=="restart":
+            start(services)
+    status()
+
+def tips():
+    print("Run ./rwsa connect from the RWServerAdmin installation for connection instructions.")
+    print("The Addon dashboard uses its separately configured private port:", CFG["addon_port"])
+
+def execute(action,group=None):
+    if action in ("start","stop","restart"):
+        manage(action,group or "all")
+    elif action=="status":
+        status()
+    elif action=="settings":
+        do_settings()
+    elif action=="password":
+        do_passwords(group)
+    elif action=="listing":
+        commit({"public":"1" if group=="on" else "0"})
+    elif action=="backup":
+        if confirm("Temporarily stop the attached services and disconnect players for a full data backup?"):
+            backup()
+    elif action=="dashboard":
+        tips()
+
+def menu():
+    status()
+    while True:
+        print("\n" + CFG["world"] + " admin\n  1. Status and health\n  2. Start\n  3. Stop\n  4. Restart")
+        print("  5. Game settings\n  6. Player, DM and dashboard passwords\n  7. NWN public listing")
+        print("  8. Back up world and player data\n  9. Dashboard connection instructions\n  0. Exit")
+        v=input("Choice > ").strip()
+        if v in ("0","q","quit","exit"):
+            return
+        try:
+            if v in ("2","3","4"):
+                group=choose([("all","All attached services"),("game","Game only"),("addon","Role Weaver only")])
+                if group:
+                    manage({"2":"start","3":"stop","4":"restart"}[v],group)
+            elif v=="7":
+                group=choose([("on","Request a public listing"),("off","Unlist and allow direct connections")])
+                if group:
+                    execute("listing",group)
+            elif v in ("1","5","6","8","9"):
+                execute({"1":"status","5":"settings","6":"password","8":"backup","9":"dashboard"}[v])
+            else:
+                print("Choose a number from 0 to 9.")
+        except (Problem, ValueError, RuntimeError) as exc:
+            print("Admin message:",exc)
+
+@contextlib.contextmanager
+def lock():
+    import fcntl
+    with (ROOT/".rw-admin.lock").open("a") as handle:
+        try:
+            fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem("Another admin session is open. Close it before making changes.") from None
+        yield
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest="action")
+    for cmd in ("start","stop","restart"):
+        sub.add_parser(cmd).add_argument("group",nargs="?",default="all",choices=TARGETS)
+    for cmd in ("status","settings","backup","dashboard"):
+        sub.add_parser(cmd)
+    sub.add_parser("password").add_argument("group",nargs="?",choices=(*PASSWORDS,"all"))
+    sub.add_parser("listing").add_argument("group",choices=("on","off"))
+    args=parser.parse_args()
+    os.umask(0o077)
+    preflight()
+    if args.action in ("status","dashboard"):
+        execute(args.action)
+        return
+    with lock():
+        if args.action:
+            execute(args.action,getattr(args,"group",None))
+        else:
+            require(sys.stdin.isatty(),"Open the menu from an interactive SSH terminal.")
+            menu()
+
+if __name__=="__main__":
+    try:
+        main()
+    except (EOFError,KeyboardInterrupt):
+        print("\nExiting.")
+        sys.exit(130)
+    except (Problem, ValueError, RuntimeError) as exc:
+        print("Admin message:",exc,file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:
+        print("Admin action failed ("+type(exc).__name__+"). Check ownership, disk space and Compose configuration.",file=sys.stderr)
+        sys.exit(1)

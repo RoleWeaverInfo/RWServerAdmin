@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "backend": "compose",
+  "world": "My Persistent World",
+  "project": "myworld",
+  "root": "/home/game/myworld",
+  "module": "MyWorld",
+  "port": 18763,
+  "addon_port": 8743,
+  "game_home": "/home/game/myworld/data/nwn",
+  "game_env": "/home/game/myworld/runtime.env",
+  "compose_file": "/home/game/myworld/compose.yaml",
+  "addon_config": "/home/game/myworld/data/roleweaver/config.json",
+  "addon_container_config": "/data/config.json",
+  "game_container_home": "/nwn/home",
+  "services": {"nwserver": "nwserver", "roleweaver": "roleweaver", "redis": "redis"},
+  "manage_redis": true,
+  "backup_paths": ["/home/game/myworld/data/redis", "/home/game/myworld/releases"],
+  "hostname": ""
+}
