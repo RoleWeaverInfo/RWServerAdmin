@@ -1,6 +1,6 @@
 # Validation and release status
 
-Standalone preview prepared on December 15, 2026. The original Frozen North application and live server were not modified.
+Standalone release 1.0.0 prepared on December 15, 2026. The original Frozen North application and live server were not modified.
 
 ## Completed locally
 
@@ -19,7 +19,7 @@ python3 -B tests/http_smoke.py
 python3 -B build.py
 ```
 
-## Required staging acceptance before a stable release
+## Outstanding Linux staging acceptance checks
 
 Use disposable copies of worlds with no active players. Test a Docker Compose host and a native systemd host, each with normal-user and sudo-assisted hosting. Do not use the working production world as the first installation target.
 
@@ -33,4 +33,4 @@ Use disposable copies of worlds with no active players. Test a Docker Compose ho
 8. Exercise HTTPS on a dedicated hostname with a real certificate, external HTTP redirect, login and authenticated actions. Check existing Apache sites and certificate renewal. Test configuration failure and rollback on a disposable host.
 9. Remove the integration and verify game files, existing startup jobs, other services and other websites remain intact.
 
-This preview has no automated upgrade/migration or uninstall command. The README documents manual preservation/removal. Broader Compose layouts (multiple configuration files, named volumes instead of required host bind mounts, replicas or remote contexts), arbitrary native launchers and non-systemd service managers require additional adapters or integration.
+This release has no automated upgrade/migration or uninstall command. The README documents manual preservation/removal. Broader Compose layouts (multiple configuration files, named volumes instead of required host bind mounts, replicas or remote contexts), arbitrary native launchers and non-systemd service managers require additional adapters or integration.

@@ -1,10 +1,10 @@
-# RWServerAdmin — standalone preview 0.2.0
+# RWServerAdmin — standalone release 1.0.0
 
 Optional administration for an existing Neverwinter Nights: Enhanced Edition persistent world using the Role Weaver Server Addon. Install this package separately from the game and Addon. Each installation manages one world. Multiple installations can use different world IDs and private ports.
 
 Includes monitoring, player activity and moderation, dashboard users and roles, game settings and passwords, service controls, verified private backups, startup rules, crash policies and scheduled maintenance. The `rw-admin` owner console is included under `helpers/`; no Frozen North files, accounts or addresses are required.
 
-**Preview status:** this is a prerelease for staging evaluation. Live Linux Docker/systemd, reboot, sudo and Apache acceptance checks are still required before a stable release. See [VALIDATION.md](docs/VALIDATION.md).
+**Validation:** automated tests and a real HTTP login/access check pass. Live Linux Docker/systemd, reboot, sudo and Apache acceptance checks remain pending. Test your configuration on staging before connecting a production world. See [VALIDATION.md](docs/VALIDATION.md).
 
 ## Requirements
 
@@ -29,7 +29,7 @@ bash setup.sh
 
 Setup asks for the server display name, backend, world directory and module, service names, private ports and existing configuration paths. It verifies the selected deployment, installs the owner helpers, creates RWServerAdmin's own account database, and prompts for the first administrator's username and password. There is no default login. Existing game services are not restarted during installation.
 
-Use the actual Compose project working directory and original Compose file; an unrelated copy is rejected. Service names can differ from `nwserver`, `roleweaver` and `redis`. Each must map to one existing container. Persistent storage uses host bind mounts. Multiple Compose files, replicas and remote Docker contexts are not supported by this preview.
+Use the actual Compose project working directory and original Compose file; an unrelated copy is rejected. Service names can differ from `nwserver`, `roleweaver` and `redis`. Each must map to one existing container. Persistent storage uses host bind mounts. Multiple Compose files, replicas and remote Docker contexts are not supported by this release.
 
 For repeatable installation, edit a copy of [compose.json](examples/compose.json) or [systemd.json](examples/systemd.json), then run:
 
@@ -110,7 +110,7 @@ Users can invite colleagues through the dashboard; RWServerAdmin does not send e
 
 Keep the whole installation private. `data/` contains dashboard accounts and its signing key; `metrics/` contains telemetry and the controller socket. `world.json` contains installation paths. Logs, controller history, recovery rules and native policy restoration records live beside them. World backups are under `backups/owner-*`; each has an archive, SHA-256 checksum and a manifest mapping archive names to original locations. Backups exclude Docker images and shared Redis, and are not a substitute for off-host copies. Restore manually on staging first. RWServerAdmin's account/metrics databases need their own backup.
 
-This preview refuses to reinstall over a configured directory. Preserve its private state and test updates separately; an automated upgrade/migration command is not included yet.
+Setup refuses to reinstall over a configured directory. Preserve its private state and test updates separately; an automated upgrade/migration command is not included yet.
 
 To remove startup integration, first disable the selected `rwserveradmin-WORLDID.service` with `systemctl --user disable --now` or `sudo systemctl disable --now`, or remove just the matching `# BEGIN RWServerAdmin WORLDID` cron block using `crontab -e`. Stop any manually launched instance with `./rwsa stop`. Delete only this package's service file, then run the matching daemon-reload. Remove only its Apache site and reload after `configtest`. For native policies, first select **Existing service policy** while controls still work; otherwise retain the saved restoration records. Remove optional sudo files as documented in NATIVE.md. Archive private state before deleting the installation. Game and Addon files remain in their own locations.
 
